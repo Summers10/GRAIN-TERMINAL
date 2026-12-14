@@ -1,6 +1,14 @@
 name: Fetch PSD, CFTC, Export Sales, and Weather Data
 
 on:
+  push:
+    branches:
+      - main
+    # Re-run after a fix to this fetcher or its CA bundle. Data-file commits from
+    # this workflow itself are not included, so a successful run does not loop.
+    paths:
+      - scripts/fetch_exports.py
+      - certs/digicert-global-g2-tls-rsa-sha256-2020-ca1.pem
   schedule:
     # One fetcher, several runs a day, each timed just after a release so data lands the same day. Times are UTC and
     # deliberately off the hour (GitHub delays scheduled runs at :00). Every run does the same thing (fetch all sources,

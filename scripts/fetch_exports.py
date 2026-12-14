@@ -5,6 +5,11 @@ Pulls country-level weekly export sales via ESRQS's static XML report —
 no API key or registration required (confirmed by USDA-FAS for ESRQS).
 
 Source: https://apps.fas.usda.gov/esrqs/StaticReports/CWRCountryCommoditySummary.xml
+That URL 308-redirects to https://esrqs.fas.usda.gov/StaticReports/CWRCountryCommoditySummary.xml.
+The new host sends only its leaf certificate (issuer: DigiCert Global G2 TLS
+RSA SHA256 2020 CA1) and omits the intermediate, so verification fails with
+"unable to get local issuer certificate" unless that intermediate is added
+to the trust store. TLS verification stays on; see ESR_INTERMEDIATE.
 This report auto-updates each week with the current and prior report week,
 and includes built-in prior-marketing-year comparison fields, so no
 historical accumulation is needed for a YoY view.
@@ -16,7 +21,7 @@ defensively: if the expected attributes aren't found, it prints every
 attribute actually present on a sample record and exits non-zero, so a
 mismatch is caught and fixed in one pass rather than shipped silently.
 """
-import os, sys, json, urllib.request, urllib.error, re, subprocess
+import os, sys, json, ssl, urllib.request, urllib.error, re, subprocess
 import xml.etree.ElementTree as ET
 from datetime import datetime
 
@@ -31,6 +36,15 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXPORT_REPO_PATH = "data/export_sales.json"
 MAX_BACKFILL_COMMITS = 1500
 URL = "https://apps.fas.usda.gov/esrqs/StaticReports/CWRCountryCommoditySummary.xml"
+# Intermediate the esrqs.fas.usda.gov leaf needs and does not send.
+# Fetched from the issuer AIA URL on that leaf:
+#   http://cacerts.digicert.com/DigiCertGlobalG2TLSRSASHA2562020CA1-1.crt
+# Subject: DigiCert Global G2 TLS RSA SHA256 2020 CA1
+# Issuer:  DigiCert Global Root G2
+# SHA-256: C8:02:5F:9F:C6:5F:DF:C9:5B:3C:A8:CC:78:67:B9:A5:87:B5:27:79:73:95:79:17:46:3F:C8:13:D0:B6:25:A9
+# Not before: 2021-03-30 00:00:00 GMT
+# Not after:  2031-03-29 23:59:59 GMT
+ESR_INTERMEDIATE = os.path.join(REPO_ROOT, "certs", "digicert-global-g2-tls-rsa-sha256-2020-ca1.pem")
 
 # Only keep commodities whose name contains one of these keywords.
 # Matching by keyword (not hardcoded numeric code) since exact codes for
@@ -62,6 +76,16 @@ FIELD_CANDIDATES = {
 }
 
 
+def esr_ssl_context():
+    """Default public CAs, plus the DigiCert intermediate esrqs.fas.usda.gov omits.
+
+    Verification stays enabled. The intermediate is a trust-store addition only,
+    so the leaf still has to chain to DigiCert Global Root G2."""
+    ctx = ssl.create_default_context()
+    ctx.load_verify_locations(cafile=ESR_INTERMEDIATE)
+    return ctx
+
+
 def fetch_xml(url):
     req = urllib.request.Request(url, headers={
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -70,7 +94,7 @@ def fetch_xml(url):
         "Accept-Language": "en-US,en;q=0.9",
         "Referer": "https://apps.fas.usda.gov/esrqs/",
     })
-    with urllib.request.urlopen(req, timeout=90) as resp:
+    with urllib.request.urlopen(req, timeout=90, context=esr_ssl_context()) as resp:
         return resp.read()
 
 
